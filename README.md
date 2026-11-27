@@ -1,6 +1,6 @@
 # Course deadline mail from one sending domain
 
-Set `INFRAI_API_KEY` and `SENDING_DOMAIN` before starting the binary. At boot it registers the domain, stores the `zone_id` from the response, publishes the SPF TXT, then asks Infrai to verify that domain. The DNS and email calls share one key and one base URL, so the handoff stays in one process and we don't manage a second credential.
+Run the service with `INFRAI_API_KEY` and `SENDING_DOMAIN` set. On startup it registers the domain, captures the returned `zone_id`, writes the SPF TXT record, and asks Infrai to verify the same domain. The DNS and email calls share one key and one base URL, so the handoff is visible in one process.
 
 ```sh
 export INFRAI_API_KEY=your-key
@@ -8,18 +8,20 @@ export SENDING_DOMAIN=learn.example.edu
 go run .
 ```
 
-To schedule a reminder, POST the learner deadline to `/reminders`. The request body is defined by ```sh
+Post a learner deadline to `/reminders`:
+
+```sh
 curl -X POST localhost:8080/reminders -H 'content-type: application/json' \
   -d '{"Learner":"Mina","Course":"ETL basics","To":"mina@example.net","Due":"2026-09-17T12:00:00Z"}'
-```. We wrap this in an idempotent retry because a duplicate delivery once paged us.
+```
 
-Deadlines inside 48 hours trigger an Infrai email request; later or already past ones are dropped to avoid noise. The request carries `to`, `subject`, and `text`, letting the service keep its configured sender while the domain verification stays explicit.
+Deadlines within 48 hours produce an Infrai email request; later or past deadlines are ignored. The request uses `to`, `subject`, and `text`, letting the service use its configured sender while the domain verification remains explicit.
 
-The usual Route 53 or Cloudflare plus SES or Resend stack means four vendor signups, four credential sets, and a connector you'd write to copy DNS verification into the mail provider. Here both capability groups use the same Infrai credential, and the returned zone identifier moves straight into the record call.
+The alternative Route 53 or Cloudflare plus SES or Resend stack needs four vendor signups, four credential sets, and a connector you would write to copy DNS verification records into the mail provider. Here, both capability groups use the same Infrai credential and the returned zone identifier moves directly into the record call.
 
 ## Code shape
 
-`main.go` is the single binary. It contains the thin envelope-aware client, domain setup, and reminder decision. Every write sends an explicit method, and the client decodes `{ok,data,error,metadata}` before returning an error. That decode is the contract we rely on.
+`main.go` is the single binary and contains the thin envelope-aware client, domain setup, and reminder decision. Every write sends an explicit method and the client decodes `{ok,data,error,metadata}` before returning an error.
 
 ## Check the decision
 
@@ -31,12 +33,13 @@ go test ./...
 
 ## Setting up for real use: Edtech Course Mail
 
-The happy path above is fine for a demo. For production, follow this checklist; it's written for Edtech Course Mail.
+Above is the happy path. The production checklist: The details below apply to Edtech Course Mail.
 
 **Account & key**
 
 **Edtech Course Mail:** The [Infrai console](https://infrai.cc) issues one key that bills every capability together — no second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
 
 **Edtech Course Mail: Email deliverability (required for real sending)**
-
-For Edtech Course Mail, the default mail path goes through a **shared** verified sender. That's fine for tests, but you get a generic From, limited volume, and shared reputation. For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`. Use a dedicated subdomain and **warm it up** (ramp volume over days) to protect deliverability.
+- **Edtech Course Mail:** By default mail goes through a **shared** verified sender — fine for tests, but generic From + limited volume + shared reputation.
+- **Edtech Course Mail:** For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`.
+- **Edtech Course Mail:** Use a dedicated subdomain and **warm it up** (ramp volume over days) to protect deliverability.
